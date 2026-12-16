@@ -1,4 +1,4 @@
-"""Try different teamId formats for /1/market/players."""
+"""Try slugs, team endpoints, and alternative approaches for all players."""
 
 import sys
 import json
@@ -16,184 +16,194 @@ def raw_post(path, token, userid, query):
     return _get_session().post(f"{BASE_URL}{path}", json=body, timeout=60)
 
 
-def try_market(token, userid, label, query):
+def try_ep(token, userid, label, path, query, show_detail=False):
     print(f"\n--- {label} ---")
-    resp = raw_post("/1/market/players", token, userid, query)
+    resp = raw_post(path, token, userid, query)
+    if resp.status_code != 200:
+        print(f"    {resp.status_code}: {resp.text[:150]}")
+        return None
     data = resp.json()
     answer = data.get("answer", {})
     if isinstance(answer, dict) and "code" in answer:
-        print(f"    Code: {answer['code']}")
-        return
+        print(f"    code: {answer['code']}")
+        return None
     if isinstance(answer, list):
-        print(f"    List: {len(answer)} players")
-        if answer:
+        print(f"    list[{len(answer)}]")
+        if answer and isinstance(answer[0], dict):
             print(f"    Keys: {sorted(answer[0].keys())}")
-            for p in answer[:3]:
-                print(f"      {p.get('name','?'):25s} computer={p.get('computer')!r} "
-                      f"value={p.get('value')} direct={p.get('direct')!r}")
+            if show_detail:
+                for p in answer[:3]:
+                    print(f"      {json.dumps(p, ensure_ascii=False)[:300]}")
         return answer
-    elif isinstance(answer, dict):
-        print(f"    Dict keys: {sorted(answer.keys())}")
+    if isinstance(answer, dict):
         for k, v in answer.items():
             if isinstance(v, list):
-                print(f"      {k}: list[{len(v)}]")
-                if v and isinstance(v[0], dict):
-                    print(f"        Keys: {sorted(v[0].keys())}")
-                    for p in v[:3]:
-                        print(f"          {p.get('name','?'):25s} computer={p.get('computer')!r}")
+                print(f"    {k}: list[{len(v)}]")
+                if v and isinstance(v[0], dict) and show_detail:
+                    print(f"      Keys: {sorted(v[0].keys())}")
+                    for p in v[:2]:
+                        print(f"        {json.dumps(p, ensure_ascii=False)[:300]}")
                 return v
             elif isinstance(v, dict):
-                print(f"      {k}: {json.dumps(v, ensure_ascii=False)[:200]}")
+                print(f"    {k}: {json.dumps(v, ensure_ascii=False)[:200]}")
             else:
-                print(f"      {k}: {repr(v)[:100]}")
-    return None
+                print(f"    {k}: {repr(v)[:100]}")
+        return answer
+    return answer
 
 
 def run():
     print("=" * 80)
-    print("TRYING DIFFERENT teamId FORMATS FOR /1/market/players")
+    print("TRYING SLUGS AND ALTERNATIVE ENDPOINTS")
     print("=" * 80)
 
     token, userid = login()
     base_q = {"championshipId": CHAMPIONSHIP_ID}
 
-    # Get league teams (fantasy teams)
+    # Get team data
     teams = get_teams(token, userid)
-    print(f"League teams: {len(teams)}")
-    for t in teams[:3]:
-        print(f"  userid={t.get('userid')} teamid/id={t.get('teamid') or t.get('_id')} "
-              f"name={t.get('teamname')}")
+    team_id = teams[0].get("teamid") or teams[0].get("_id")
+    roster = get_roster(token, userid, team_id)
 
-    # Get real team IDs from roster
-    team_id_fantasy = teams[0].get("teamid") or teams[0].get("_id")
-    team_userid = teams[0].get("userid", "")
-    roster = get_roster(token, userid, team_id_fantasy)
-    real_team_id = roster[0].get("teamId", "") if roster else ""
-    real_team_name = roster[0].get("team", "") if roster else ""
-    print(f"\nSample real team: {real_team_name} = {real_team_id}")
-    print(f"Sample fantasy team: {teams[0].get('teamname')} = {team_id_fantasy}")
-    print(f"Sample user: {team_userid}")
-
-    # Dump full team object
-    print(f"\nFull team[0] dump:")
-    print(json.dumps(teams[0], indent=2, ensure_ascii=False))
-
-    # Try many variations
-    print("\n=== Trying different teamId formats ===")
-
-    variations = [
-        ("fantasy team _id", {**base_q, "teamId": team_id_fantasy}),
-        ("fantasy team userid", {**base_q, "teamId": team_userid}),
-        ("real team id", {**base_q, "teamId": real_team_id}),
-        ("real team name", {**base_q, "teamId": real_team_name}),
-        ("team= fantasy _id", {**base_q, "team": team_id_fantasy}),
-        ("team= real id", {**base_q, "team": real_team_id}),
-        ("_id= fantasy", {**base_q, "_id": team_id_fantasy}),
-        ("userid= user", {**base_q, "userid": team_userid}),
-        ("leagueTeamId= fantasy", {**base_q, "leagueTeamId": team_id_fantasy}),
-        ("userTeamId= fantasy", {**base_q, "userTeamId": team_id_fantasy}),
-        ("teamid (lowercase)= real", {**base_q, "teamid": real_team_id}),
-        ("teamid (lowercase)= fantasy", {**base_q, "teamid": team_id_fantasy}),
-        ("realTeamId= real", {**base_q, "realTeamId": real_team_id}),
-        ("footballTeamId= real", {**base_q, "footballTeamId": real_team_id}),
-    ]
-
-    for label, query in variations:
-        try_market(token, userid, label, query)
-        time.sleep(0.5)
-
-    # Try /2/market/players
-    print("\n=== Try /2/market/players ===")
-    for label, path in [("/2/market/players", "/2/market/players"),
-                        ("/1/market/team", "/1/market/team"),
-                        ("/2/market/team", "/2/market/team")]:
-        resp = raw_post(path, token, userid, {**base_q, "teamId": real_team_id})
-        print(f"\n--- {label} (real teamId) ---")
-        print(f"    Status: {resp.status_code}")
+    # Collect real team info from player/matches
+    print("\n=== STEP 1: Get team slugs from /2/player/matches ===")
+    team_slugs = {}
+    for p in roster[:5]:
+        pid = p.get("id", "")
+        resp = raw_post("/2/player/matches", token, userid,
+                        {**base_q, "playerId": pid})
         if resp.status_code == 200:
-            data = resp.json()
-            answer = data.get("answer", {})
-            if isinstance(answer, dict) and "code" in answer:
-                print(f"    Code: {answer['code']}")
-            elif isinstance(answer, list):
-                print(f"    List: {len(answer)} players")
-            elif isinstance(answer, dict):
-                print(f"    Keys: {sorted(answer.keys())}")
-        else:
-            print(f"    Body: {resp.text[:200]}")
-        time.sleep(0.5)
+            answer = resp.json().get("answer", {})
+            team_info = answer.get("team", {})
+            if team_info:
+                team_slugs[team_info.get("_id", "")] = {
+                    "name": team_info.get("name", ""),
+                    "slug": team_info.get("slug", ""),
+                    "_id": team_info.get("_id", ""),
+                }
+                print(f"    {p['name']:25s} -> {team_info.get('name')} "
+                      f"slug={team_info.get('slug')} _id={team_info.get('_id')}")
+        time.sleep(0.3)
 
-    # Try market with the LOGGED IN user's own teamId
-    print("\n=== Try market with logged-in user's own team ===")
+    # Try market/players with slug
+    print("\n=== STEP 2: market/players with slugs ===")
+    for slug_info in team_slugs.values():
+        slug = slug_info["slug"]
+        tid = slug_info["_id"]
+        name = slug_info["name"]
+
+        for param_name, param_val in [
+            ("teamId=slug", slug),
+            ("team=slug", slug),
+            ("teamSlug=slug", slug),
+        ]:
+            try_ep(token, userid, f"{name}: {param_name}",
+                   "/1/market/players",
+                   {**base_q, param_name.split("=")[0]: param_val})
+            time.sleep(0.3)
+        break  # Only try first team
+
+    # Try team/roster and team/players endpoints
+    print("\n=== STEP 3: Try /1/team/* endpoints with real team IDs ===")
+    sample_team = list(team_slugs.values())[0] if team_slugs else {}
+    tid = sample_team.get("_id", "")
+    slug = sample_team.get("slug", "")
+    name = sample_team.get("name", "")
+
+    for path in ["/1/team/roster", "/1/team/players", "/1/team/squad",
+                 "/2/team/roster", "/2/team/players", "/2/team/squad"]:
+        for param, val in [("teamId", tid), ("team", tid), ("teamId", slug),
+                           ("_id", tid), ("id", tid)]:
+            result = try_ep(token, userid, f"{path} {param}={val[:20]}",
+                           path, {**base_q, param: val})
+            time.sleep(0.2)
+            if result:
+                break
+        time.sleep(0.3)
+
+    # Try querying market/players with the team slug in various places
+    print("\n=== STEP 4: Try market/players creative queries ===")
+    creative = [
+        ("nested query.team", "/1/market/players", {**base_q, "query": {"teamId": tid}}),
+        ("filter.teamId", "/1/market/players", {**base_q, "filter": {"teamId": tid}}),
+        ("teamId + type", "/1/market/players", {**base_q, "teamId": tid, "type": "all"}),
+        ("slug in teamId", "/1/market/players", {**base_q, "teamId": slug}),
+    ]
+    for label, path, query in creative:
+        try_ep(token, userid, label, path, query)
+        time.sleep(0.3)
+
+    # Try /1/market/players with the query structure used by the app
+    # The app likely uses a different field or structure
+    print("\n=== STEP 5: Try market/players with app-like structures ===")
+    app_queries = [
+        ("fteamid", {**base_q, "fteamid": tid}),
+        ("footballTeam", {**base_q, "footballTeam": tid}),
+        ("realTeam", {**base_q, "realTeam": tid}),
+        ("_team", {**base_q, "_team": tid}),
+        ("_teamId", {**base_q, "_teamId": tid}),
+        ("tId", {**base_q, "tId": tid}),
+        ("t", {**base_q, "t": tid}),
+        ("teams", {**base_q, "teams": [tid]}),
+        ("teamIds", {**base_q, "teamIds": [tid]}),
+    ]
+    for label, query in app_queries:
+        try_ep(token, userid, label, "/1/market/players", query)
+        time.sleep(0.2)
+
+    # ALTERNATIVE APPROACH: Since ranking only gives top 10 per role,
+    # but we know ALL 114 owned players, maybe we can use a different
+    # method to get all players
+    print("\n=== STEP 6: Alternative - search/browse endpoints ===")
+    alt_endpoints = [
+        ("/1/player/browse", base_q),
+        ("/1/player/browse", {**base_q, "role": "portero"}),
+        ("/1/player/list", base_q),
+        ("/1/players", base_q),
+        ("/2/players", base_q),
+        ("/1/championship/roster", base_q),
+        ("/1/freemarket", base_q),
+        ("/1/mercado", base_q),
+        ("/1/jugadores", base_q),
+        ("/1/player/top", base_q),
+        ("/1/player/top", {**base_q, "limit": 100}),
+        ("/1/player/stats", base_q),
+        ("/1/stats/players", base_q),
+        ("/1/fantasy/players", base_q),
+        ("/1/liga/players", base_q),
+    ]
+    for path, query in alt_endpoints:
+        try_ep(token, userid, path, path, query, show_detail=True)
+        time.sleep(0.3)
+
+    # Try market/players with userTeam context
+    print("\n=== STEP 7: market/players with user context ===")
     my_team = None
     for t in teams:
         if t.get("userid") == userid:
             my_team = t
             break
     if my_team:
-        my_team_id = my_team.get("teamid") or my_team.get("_id")
-        print(f"My team: {my_team.get('teamname')} = {my_team_id}")
-        try_market(token, userid, f"MY team id", {**base_q, "teamId": my_team_id})
-        time.sleep(0.5)
+        my_id = my_team.get("teamid") or my_team.get("_id")
+        my_userid = my_team.get("userid", "")
+        queries = [
+            ("myTeam + realTeam", {**base_q, "myTeamId": my_id, "teamId": tid}),
+            ("userTeamId", {**base_q, "userTeamId": my_id, "teamId": tid}),
+            ("just myTeamId", {**base_q, "myTeamId": my_id}),
+        ]
+        for label, query in queries:
+            try_ep(token, userid, label, "/1/market/players", query)
+            time.sleep(0.3)
 
-    # Try without championshipId but with teamId
-    print("\n=== Try without championshipId ===")
-    try_market(token, userid, "only teamId (real)", {"teamId": real_team_id})
-    time.sleep(0.5)
-    try_market(token, userid, "only teamId (fantasy)", {"teamId": team_id_fantasy})
-    time.sleep(0.5)
-
-    # Try as GET instead of POST (maybe this endpoint is GET?)
-    print("\n=== Try GET request ===")
-    try:
-        resp = _get_session().get(
-            f"{BASE_URL}/1/market/players?championshipId={CHAMPIONSHIP_ID}&teamId={real_team_id}",
-            timeout=60)
-        print(f"  GET status: {resp.status_code}")
-        print(f"  Body: {resp.text[:300]}")
-    except Exception as e:
-        print(f"  GET error: {e}")
-
-    # Explore /1/market endpoint space more
-    print("\n=== Explore /1/market/* endpoints ===")
-    for sub in ["", "/index", "/home", "/offers", "/bids", "/myoffers",
-                "/mybids", "/active", "/available", "/browse"]:
-        path = f"/1/market{sub}"
-        resp = raw_post(path, token, userid, base_q)
-        status = resp.status_code
-        if status == 200:
-            data = resp.json()
-            answer = data.get("answer", {})
-            if isinstance(answer, dict) and "code" in answer:
-                print(f"  {path}: code={answer['code']}")
-            elif isinstance(answer, list):
-                print(f"  {path}: list[{len(answer)}] *** FOUND ***")
-                if answer and isinstance(answer[0], dict):
-                    print(f"    Keys: {sorted(answer[0].keys())}")
-            elif isinstance(answer, dict):
-                print(f"  {path}: dict keys={sorted(answer.keys())}")
-            else:
-                print(f"  {path}: {type(answer)}")
-        elif status == 404:
-            pass  # skip 404s
-        else:
-            print(f"  {path}: {status}")
-        time.sleep(0.3)
-
-    # Try /1/locker/market endpoints
-    print("\n=== Explore /1/locker/market* ===")
-    for sub in ["market", "market/players", "market/list"]:
-        path = f"/1/locker/{sub}"
-        resp = raw_post(path, token, userid, base_q)
-        if resp.status_code == 200:
-            data = resp.json()
-            answer = data.get("answer", {})
-            if isinstance(answer, list):
-                print(f"  {path}: list[{len(answer)}] *** FOUND ***")
-            elif isinstance(answer, dict):
-                print(f"  {path}: dict keys={sorted(answer.keys())}")
-        elif resp.status_code != 404:
-            print(f"  {path}: {resp.status_code}")
+    # ALTERNATIVE: use ranking per role BUT also query by team
+    print("\n=== STEP 8: ranking with role + team combo ===")
+    for combo in [
+        {"role": "portero", "team": "Barcelona"},
+        {"role": "defensa", "team": "barcelona"},
+        {"role": "portero", "teamId": tid},
+    ]:
+        result = try_ep(token, userid, f"ranking {combo}",
+                       "/1/player/ranking", {**base_q, **combo}, show_detail=True)
         time.sleep(0.3)
 
     print("\n=== EXPLORATION COMPLETE ===")
