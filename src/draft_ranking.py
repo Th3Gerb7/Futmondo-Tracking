@@ -68,13 +68,59 @@ def raw_post(path, token, userid, query):
     return resp.json()
 
 
-def get_all_ranking_players(token, userid):
+def get_all_team_players(token, userid, real_team_ids):
+    """Get ALL players from all LaLiga teams via /1/team/players."""
+    all_players = {}
+    for tid, tname in sorted(real_team_ids.items(), key=lambda x: x[1]):
+        try:
+            full = raw_post("/1/team/players", token, userid, {
+                "championshipId": CHAMPIONSHIP_ID,
+                "teamId": tid,
+            })
+            answer = full.get("answer", {})
+            players = answer if isinstance(answer, list) else []
+            for p in players:
+                pid = p.get("id", "")
+                if pid:
+                    all_players[pid] = p
+            print(f"    {tname}: {len(players)} jugadores")
+        except Exception as e:
+            print(f"    {tname}: ERROR - {e}")
+        time.sleep(0.3)
+    return all_players
+
+
+def enrich_with_ranking(token, userid, all_players):
+    """Enrich player data with ranking stats (average, rating, etc.)."""
+    ranking_data = {}
+    for role in ["portero", "defensa", "centrocampista", "delantero"]:
+        full = raw_post("/1/player/ranking", token, userid, {
+            "championshipId": CHAMPIONSHIP_ID,
+            "role": role,
+        })
+        for p in full.get("answer", {}).get("players", []):
+            pid = p.get("id", "")
+            if pid:
+                ranking_data[pid] = p
+        time.sleep(0.5)
+    # Also overall top
     full = raw_post("/1/player/ranking", token, userid, {
         "championshipId": CHAMPIONSHIP_ID,
     })
-    answer = full.get("answer", {})
-    players = answer.get("players", [])
-    return players
+    for p in full.get("answer", {}).get("players", []):
+        pid = p.get("id", "")
+        if pid:
+            ranking_data[pid] = p
+
+    enriched = 0
+    for pid, rdata in ranking_data.items():
+        if pid in all_players:
+            all_players[pid].update(rdata)
+            enriched += 1
+        else:
+            all_players[pid] = rdata
+    print(f"    Enriquecidos con ranking: {enriched}, nuevos del ranking: {len(ranking_data) - enriched}")
+    return all_players
 
 
 def get_player_matches(token, userid, player_id):
@@ -180,10 +226,11 @@ def run():
     teams = get_teams(token, userid)
     print(f"    Equipos en liga: {len(teams)}")
 
-    # 2. Get all owned players
+    # 2. Get all owned players and collect real team IDs
     print("\n[2] Obteniendo plantillas de todos los equipos...")
     owned_player_ids = set()
     owned_by_user = defaultdict(list)
+    real_team_ids = {}
 
     for team in teams:
         team_id = team.get("teamid") or team.get("_id")
@@ -198,17 +245,28 @@ def run():
                 if pid:
                     owned_player_ids.add(pid)
                     owned_by_user[team_userid].append(p.get("name", ""))
+                tid = p.get("teamId", "")
+                tname = p.get("team", "")
+                if tid and tname:
+                    real_team_ids[tid] = tname
             print(f"    {team_name}: {len(roster)} jugadores")
         except Exception as e:
             print(f"    {team_name}: ERROR - {e}")
         time.sleep(0.3)
 
     print(f"    Total jugadores en plantillas: {len(owned_player_ids)}")
+    print(f"    Equipos reales detectados: {len(real_team_ids)}")
 
-    # 3. Get all players from ranking
-    print("\n[3] Obteniendo ranking completo de jugadores...")
-    all_players = get_all_ranking_players(token, userid)
-    print(f"    Total jugadores en ranking: {len(all_players)}")
+    # 3. Get ALL players from every real LaLiga team
+    print("\n[3] Obteniendo TODOS los jugadores por equipo real (/1/team/players)...")
+    all_players_dict = get_all_team_players(token, userid, real_team_ids)
+    print(f"    Total jugadores de equipos reales: {len(all_players_dict)}")
+
+    # 3b. Enrich with ranking stats (average, rating, etc.)
+    print("\n[3b] Enriqueciendo con datos del ranking...")
+    all_players_dict = enrich_with_ranking(token, userid, all_players_dict)
+    all_players = list(all_players_dict.values())
+    print(f"    Total jugadores combinados: {len(all_players)}")
 
     # 4. Filter and score free players
     print("\n[4] Filtrando jugadores libres y calculando scores...")
