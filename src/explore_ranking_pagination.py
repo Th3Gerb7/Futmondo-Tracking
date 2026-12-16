@@ -1,9 +1,9 @@
-"""Explore more endpoints and parameters to get ALL players."""
+"""Explore player data to find 'propietario' field and free market players."""
 
 import sys
 import json
 import time
-from src.futmondo_api import login, _get_session, BASE_URL
+from src.futmondo_api import login, get_teams, get_roster, _get_session, BASE_URL
 from src.config import CHAMPIONSHIP_ID
 
 
@@ -19,144 +19,177 @@ def raw_post(path, token, userid, query):
 
 def try_endpoint(token, userid, label, path, query):
     print(f"\n--- {label} ---")
-    print(f"    Path: {path}")
-    print(f"    Query: {json.dumps(query)}")
     try:
         resp = raw_post(path, token, userid, query)
-        print(f"    Status: {resp.status_code}")
         if resp.status_code != 200:
-            print(f"    Body: {resp.text[:300]}")
+            print(f"    Status: {resp.status_code} - {resp.text[:200]}")
             return None
         data = resp.json()
         answer = data.get("answer", {})
         if isinstance(answer, list):
             print(f"    Answer is list: {len(answer)} items")
-            if answer:
-                first = answer[0]
-                print(f"    First item keys: {list(first.keys())[:15]}")
-                if "name" in first:
-                    print(f"    First: {first.get('name')} (id={str(first.get('id',''))[:12]})")
-                if len(answer) > 1:
-                    last = answer[-1]
-                    if "name" in last:
-                        print(f"    Last: {last.get('name')} (id={str(last.get('id',''))[:12]})")
+            if answer and isinstance(answer[0], dict):
+                print(f"    Keys: {sorted(answer[0].keys())}")
             return answer
         elif isinstance(answer, dict):
-            print(f"    Answer keys: {list(answer.keys())[:15]}")
             for k, v in answer.items():
                 if isinstance(v, list):
-                    print(f"      {k}: list[{len(v)}]")
+                    print(f"    {k}: list[{len(v)}]")
                     if v and isinstance(v[0], dict):
-                        print(f"        First item keys: {list(v[0].keys())[:15]}")
-                        if "name" in v[0]:
-                            print(f"        First: {v[0].get('name')}")
+                        print(f"      Keys: {sorted(v[0].keys())}")
                 elif isinstance(v, dict):
-                    print(f"      {k}: dict keys={list(v.keys())[:10]}")
+                    print(f"    {k}: dict keys={sorted(v.keys())[:15]}")
                 else:
-                    print(f"      {k}: {repr(v)[:100]}")
-            return answer
-        else:
-            print(f"    Answer type: {type(answer)}, value: {repr(answer)[:200]}")
+                    print(f"    {k}: {repr(v)[:100]}")
             return answer
     except Exception as e:
         print(f"    ERROR: {e}")
-        return None
+    return None
 
 
 def run():
     print("=" * 80)
-    print("EXPLORING MORE ENDPOINTS FOR ALL PLAYERS")
+    print("FINDING 'PROPIETARIO' FIELD IN PLAYER DATA")
     print("=" * 80)
 
     token, userid = login()
-    print(f"Logged in. Championship: {CHAMPIONSHIP_ID}")
-
     base_q = {"championshipId": CHAMPIONSHIP_ID}
 
-    # 1. Try different ps (personalization?) values
-    for ps_val in ["all", "general", "global", "laliga", "none", ""]:
-        try_endpoint(token, userid, f"ranking ps={ps_val}",
-                     "/1/player/ranking", {**base_q, "ps": ps_val})
+    # 1. DUMP ALL FIELDS from ranking endpoint (first player)
+    print("\n=== STEP 1: Full player dump from /1/player/ranking ===")
+    resp = raw_post("/1/player/ranking", token, userid, base_q)
+    ranking_data = resp.json()
+    players = ranking_data.get("answer", {}).get("players", [])
+    if players:
+        print(f"\nFull first player dump:")
+        print(json.dumps(players[0], indent=2, ensure_ascii=False))
+        print(f"\nAll keys: {sorted(players[0].keys())}")
+    time.sleep(1)
+
+    # 2. DUMP ALL FIELDS from /2/player/matches (detailed player)
+    print("\n=== STEP 2: Full player dump from /2/player/matches ===")
+    if players:
+        pid = players[0].get("id", "")
+        resp2 = raw_post("/2/player/matches", token, userid,
+                         {**base_q, "playerId": pid})
+        if resp2.status_code == 200:
+            match_data = resp2.json().get("answer", {})
+            for k, v in sorted(match_data.items()):
+                if k == "matches":
+                    print(f"  matches: list[{len(v)}]")
+                elif isinstance(v, dict):
+                    print(f"  {k}: {json.dumps(v, ensure_ascii=False)[:300]}")
+                elif isinstance(v, list):
+                    print(f"  {k}: list[{len(v)}] first={v[0] if v else 'empty'}")
+                else:
+                    print(f"  {k}: {v}")
+    time.sleep(1)
+
+    # 3. DUMP roster player to check for owner field
+    print("\n=== STEP 3: Full roster player dump ===")
+    teams = get_teams(token, userid)
+    if teams:
+        team = teams[0]
+        team_id = team.get("teamid") or team.get("_id")
+        roster = get_roster(token, userid, team_id)
+        if roster:
+            print(f"\nFirst roster player (team {team.get('teamname', '?')}):")
+            print(json.dumps(roster[0], indent=2, ensure_ascii=False))
+            print(f"\nAll keys: {sorted(roster[0].keys())}")
+    time.sleep(1)
+
+    # 4. Try endpoints that might list all players with ownership
+    print("\n=== STEP 4: Search for endpoints with ownership data ===")
+
+    endpoints_to_try = [
+        ("/1/player/search", {**base_q, "text": ""}),
+        ("/1/player/search", {**base_q, "text": "a"}),
+        ("/2/player/search", {**base_q, "text": ""}),
+        ("/1/player/filter", base_q),
+        ("/1/player/filter", {**base_q, "role": "portero"}),
+        ("/1/championship/players", base_q),
+        ("/2/championship/players", base_q),
+        ("/1/freemarket/list", base_q),
+        ("/1/freemarket/players", base_q),
+        ("/1/market/list", base_q),
+        ("/1/market/free", base_q),
+        ("/1/market/players", base_q),
+        ("/1/championship/freemarket", base_q),
+        ("/2/championship/freemarket", base_q),
+        ("/1/championship/market", base_q),
+        ("/2/championship/market", base_q),
+        ("/1/transfer/list", base_q),
+        ("/2/transfer/list", base_q),
+        ("/2/player/ranking", base_q),
+        ("/1/locker/ranking", base_q),
+    ]
+
+    for path, query in endpoints_to_try:
+        result = try_endpoint(token, userid, path, path, query)
+        time.sleep(0.5)
+        if result:
+            items = result if isinstance(result, list) else None
+            if not items:
+                for k, v in (result.items() if isinstance(result, dict) else []):
+                    if isinstance(v, list) and v and isinstance(v[0], dict):
+                        items = v
+                        break
+            if items and isinstance(items[0], dict):
+                keys = sorted(items[0].keys())
+                owner_keys = [k for k in keys if any(w in k.lower()
+                              for w in ["owner", "propietario", "prop", "dueño",
+                                        "buyer", "user", "manager"])]
+                if owner_keys:
+                    print(f"    *** OWNER FIELDS FOUND: {owner_keys} ***")
+                    print(f"    Sample: {json.dumps({k: items[0][k] for k in owner_keys}, ensure_ascii=False)}")
+
+    # 5. Try the roster endpoint with Futmondo's own team ID or no team
+    print("\n=== STEP 5: Try roster without team / with special IDs ===")
+    for label, query in [
+        ("roster no teamId", {**base_q}),
+        ("roster teamId=futmondo", {**base_q, "teamId": "futmondo"}),
+        ("roster teamId=free", {**base_q, "teamId": "free"}),
+    ]:
+        try_endpoint(token, userid, label, "/1/userteam/roster", query)
         time.sleep(0.5)
 
-    # 2. Try version 2 of player/ranking
-    try_endpoint(token, userid, "v2 player/ranking",
-                 "/2/player/ranking", base_q)
-    time.sleep(0.5)
-
-    # 3. Try player/list
-    for v in ["/1/player/list", "/2/player/list", "/1/player/all"]:
-        try_endpoint(token, userid, f"GET {v}", v, base_q)
+    # 6. Get all ranking players by role (4 x 10 = 40)
+    print("\n=== STEP 6: Get all ranking players by role ===")
+    all_role_players = {}
+    for role in ["portero", "defensa", "centrocampista", "delantero"]:
+        resp = raw_post("/1/player/ranking", token, userid, {**base_q, "role": role})
+        if resp.status_code == 200:
+            role_players = resp.json().get("answer", {}).get("players", [])
+            for p in role_players:
+                all_role_players[p.get("id", "")] = p
+            print(f"    {role}: {len(role_players)} players")
         time.sleep(0.5)
+    print(f"    Total unique from roles: {len(all_role_players)}")
 
-    # 4. Try market endpoints
-    for path in ["/1/market/list", "/1/market/free", "/1/market/players",
-                 "/2/market/list", "/2/market/free", "/1/market/search",
-                 "/1/freemarket/list", "/1/freemarket/players"]:
-        try_endpoint(token, userid, f"Market: {path}", path, base_q)
-        time.sleep(0.5)
-
-    # 5. Try championship player endpoints
-    for path in ["/1/championship/players", "/2/championship/players",
-                 "/1/championship/roster", "/2/championship/roster"]:
-        try_endpoint(token, userid, f"Championship: {path}", path, base_q)
-        time.sleep(0.5)
-
-    # 6. Try team-related for getting all players
-    for path in ["/1/team/players", "/2/team/players"]:
-        try_endpoint(token, userid, f"Team: {path}", path, base_q)
-        time.sleep(0.5)
-
-    # 7. Try player/search
-    for path in ["/1/player/search", "/2/player/search"]:
-        try_endpoint(token, userid, f"Search: {path}", path,
-                     {**base_q, "text": ""})
-        time.sleep(0.5)
-        try_endpoint(token, userid, f"Search with 'a': {path}", path,
-                     {**base_q, "text": "a"})
-        time.sleep(0.5)
-
-    # 8. Try player/filter
-    for path in ["/1/player/filter", "/2/player/filter"]:
-        try_endpoint(token, userid, f"Filter: {path}", path, base_q)
-        time.sleep(0.5)
-
-    # 9. Try locker/ranking (since pressroom is under locker)
-    try_endpoint(token, userid, "locker/ranking",
-                 "/1/locker/ranking", base_q)
-    time.sleep(0.5)
-
-    # 10. Try different ranking query param combos
-    try_endpoint(token, userid, "ranking type=value",
-                 "/1/player/ranking", {**base_q, "type": "value", "ps": "all"})
-    time.sleep(0.5)
-
-    # 11. Try team endpoints to get all LaLiga players by real team
-    laliga_teams = ["Barcelona", "Real Madrid", "Atlético de Madrid"]
-    for team_name in laliga_teams:
-        try_endpoint(token, userid, f"ranking team={team_name}",
-                     "/1/player/ranking", {**base_q, "team": team_name})
-        time.sleep(0.5)
-
-    # 12. Try teamId filter with ranking
-    try_endpoint(token, userid, "ranking teamId test",
-                 "/1/player/ranking", {**base_q, "teamId": "barcelona"})
-    time.sleep(0.5)
-
-    # 13. Try /1/player with no sub-path
-    try_endpoint(token, userid, "player base", "/1/player", base_q)
-    time.sleep(0.5)
-
-    # 14. Try transfer/market
-    for path in ["/1/transfer/list", "/1/transfer/market",
-                 "/2/transfer/list", "/1/transfers"]:
-        try_endpoint(token, userid, f"Transfer: {path}", path, base_q)
-        time.sleep(0.5)
-
-    # 15. Try getting all players via championship/freemarket
-    for path in ["/1/championship/freemarket", "/2/championship/freemarket",
-                 "/1/championship/market", "/2/championship/market"]:
-        try_endpoint(token, userid, f"Champ market: {path}", path, base_q)
+    # 7. For each of the 40 players, check /2/player/matches for owner info
+    print("\n=== STEP 7: Check player/matches for ownership (sample 3) ===")
+    sampled = list(all_role_players.values())[:3]
+    for p in sampled:
+        pid = p.get("id", "")
+        pname = p.get("name", "?")
+        resp = raw_post("/2/player/matches", token, userid,
+                        {**base_q, "playerId": pid})
+        if resp.status_code == 200:
+            answer = resp.json().get("answer", {})
+            flat_keys = sorted(answer.keys())
+            print(f"\n    {pname}: keys = {flat_keys}")
+            for k in flat_keys:
+                v = answer[k]
+                if k == "matches":
+                    print(f"      matches: list[{len(v)}]")
+                elif isinstance(v, dict):
+                    print(f"      {k}: {json.dumps(v, ensure_ascii=False)[:200]}")
+                elif isinstance(v, list) and len(v) <= 5:
+                    print(f"      {k}: {json.dumps(v, ensure_ascii=False)[:200]}")
+                elif isinstance(v, list):
+                    print(f"      {k}: list[{len(v)}]")
+                else:
+                    print(f"      {k}: {repr(v)[:150]}")
         time.sleep(0.5)
 
     print("\n=== EXPLORATION COMPLETE ===")
