@@ -1,14 +1,14 @@
-name: Futmondo Explore Free Market
+name: Futmondo Draft Ranking
 
 on:
   workflow_dispatch:
 
 concurrency:
-  group: futmondo-explore
+  group: futmondo-draft
   cancel-in-progress: true
 
 jobs:
-  explore:
+  draft:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -23,11 +23,11 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
-      - name: Explorar mercado libre
+      - name: Draft Ranking
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           FUTMONDO_EMAIL: ${{ secrets.FUTMONDO_EMAIL }}
           FUTMONDO_PASSWORD: ${{ secrets.FUTMONDO_PASSWORD }}
           CHAMPIONSHIP_ID: ${{ secrets.CHAMPIONSHIP_ID }}
-        run: python -m src.explore_free_market
+        run: python -m src.draft_ranking
