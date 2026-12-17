@@ -227,6 +227,46 @@ def run():
     print(f"    Jugadores libres (computer=True): {len(free_players)}")
     print(f"    Jugadores con dueño: {len(owned_players)}")
 
+    # PLAYER SEARCH: look up specific players in the full list
+    search_names = ["huijsen"]
+    print("\n[BUSQUEDA] Buscando jugadores específicos en TODOS los datos...")
+    for sname in search_names:
+        found = [p for p in all_players if sname.lower() in p.get("name", "").lower()]
+        if found:
+            for p in found:
+                pid = p.get("id", "")
+                is_comp = p.get("computer")
+                owner_team = p.get("userteam", "")
+                owner_id = p.get("userteamId", "")
+                avg_obj = p.get("average", {}) or {}
+                avg_val = avg_obj.get("average", 0) if isinstance(avg_obj, dict) else 0
+                avg_last5 = avg_obj.get("averageLastFive", 0) if isinstance(avg_obj, dict) else 0
+                avg_home = avg_obj.get("homeAverage", 0) if isinstance(avg_obj, dict) else 0
+                avg_away = avg_obj.get("awayAverage", 0) if isinstance(avg_obj, dict) else 0
+                matches = avg_obj.get("matches", 0) if isinstance(avg_obj, dict) else 0
+                total_pts = avg_obj.get("total", 0) if isinstance(avg_obj, dict) else 0
+                score = compute_draft_score(p)
+                owner_name = owned_map.get(pid, owner_team or "???")
+                print(f"    ENCONTRADO: {p.get('name')}")
+                print(f"      ID: {pid}")
+                print(f"      computer: {is_comp} ({'LIBRE' if is_comp else 'CON DUEÑO'})")
+                print(f"      Propietario equipo: {owner_name} (userteamId: {owner_id})")
+                print(f"      Posición: {p.get('role', '?')} / {p.get('role2', '?')}")
+                print(f"      Equipo real: {p.get('team', '?')}")
+                print(f"      Valor: {p.get('value', 0):,.0f}")
+                print(f"      Puntos totales: {total_pts}")
+                print(f"      Media general: {avg_val}")
+                print(f"      Media últimos 5: {avg_last5}")
+                print(f"      Media local: {avg_home} / visitante: {avg_away}")
+                print(f"      Partidos jugados: {matches}")
+                print(f"      Puntuación: {p.get('points', 0)}")
+                print(f"      Rating: {p.get('rating', 0)}")
+                print(f"      Status: {p.get('status', 'ok')}")
+                print(f"      Draft Score (calculado): {score}")
+                print(f"      Slug: {p.get('slug', '')}")
+        else:
+            print(f"    '{sname}': NO encontrado en los {len(all_players)} jugadores del campeonato")
+
     # Count by position
     by_pos_free = defaultdict(int)
     by_pos_owned = defaultdict(int)
