@@ -5,7 +5,7 @@ from src.supabase_client import get_client
 
 MADRID = pytz.timezone("Europe/Madrid")
 
-MONEY_STYPS = {"customize", "bonus"}
+MONEY_STYPS = {"customize", "bonus", "punish"}
 
 
 def _normalize(s: str) -> str:
@@ -42,6 +42,11 @@ def _extract_event(item: dict) -> tuple[str, int] | None:
         amount = data.get("quantity", 0)
         if team_name and amount:
             return team_name, amount
+    elif styp == "punish":
+        team_name = data.get("to", "")
+        amount = data.get("quantity", 0)
+        if team_name and amount:
+            return team_name, -amount
 
     return None
 
