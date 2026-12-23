@@ -1,6 +1,6 @@
 """
-Explorar los eventos del draft del 20/12 en la API de news.
-Busca eventos customize del administrador que asignan jugadores.
+Explorar TODOS los eventos de news del 19-21/12 para encontrar
+las sanciones económicas del draft.
 """
 import os
 import sys
@@ -8,18 +8,8 @@ import json
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-from supabase import create_client
 
 BASE_URL = "https://api.futmondo.com"
-
-
-def get_sb():
-    url = os.environ.get("SUPABASE_URL")
-    key = os.environ.get("SUPABASE_KEY")
-    if not url or not key:
-        print("ERROR: SUPABASE_URL y SUPABASE_KEY requeridos")
-        sys.exit(1)
-    return create_client(url, key)
 
 
 def api_login():
@@ -49,9 +39,7 @@ def api_login():
     resp = sess.post(f"{BASE_URL}/5/login/with_mail", json=body, timeout=30)
     resp.raise_for_status()
     mobile = resp.json().get("answer", {}).get("mobile", {})
-    token = mobile.get("token")
-    userid = mobile.get("userid")
-    return sess, token, userid, champ
+    return sess, mobile.get("token"), mobile.get("userid"), champ
 
 
 def fetch_all_news(sess, token, userid, champ):
@@ -90,83 +78,55 @@ def fetch_all_news(sess, token, userid, champ):
 def run():
     print("=== LOGIN ===")
     sess, token, userid, champ = api_login()
-    print(f"Login OK: userid={userid}")
+    print(f"Login OK")
 
     print("\n=== FETCHING ALL NEWS ===")
     all_news = fetch_all_news(sess, token, userid, champ)
     print(f"Total news items: {len(all_news)}")
 
-    # Filter customize events from Dec 19-21
-    print("\n=== CUSTOMIZE EVENTS 19-21 DIC 2026 ===")
-    draft_events = []
+    # Show ALL events from Dec 19-21, not just customize
+    print("\n=== TODOS LOS EVENTOS 19-21 DIC 2026 (cronológico) ===")
+    target_events = []
     for item in all_news:
-        styp = item.get("styp", "")
         created = item.get("created", "")
-        if styp == "customize" and "2026-12-" in created:
-            day = created[8:10] if len(created) > 10 else ""
-            if day in ("19", "20", "21"):
-                draft_events.append(item)
+        if "2026-12-19" in created or "2026-12-20" in created or "2026-12-21" in created:
+            target_events.append(item)
 
-    print(f"Customize events encontrados: {len(draft_events)}\n")
+    # Sort by created date
+    target_events.sort(key=lambda x: x.get("created", ""))
 
-    for item in draft_events:
-        print(f"--- Event ID: {item.get('_id')} ---")
-        print(f"  Created: {item.get('created')}")
-        print(f"  styp: {item.get('styp')}")
+    print(f"Total eventos encontrados: {len(target_events)}\n")
 
-        # Dump key fields
+    for item in target_events:
+        created = item.get("created", "")
+        styp = item.get("styp", "")
+        txt = item.get("txt", "")
         data = item.get("data", {})
-        if data:
-            print(f"  data.name: {data.get('name', '?')}")
-            print(f"  data.money: {data.get('money', '?')}")
-            print(f"  data.points: {data.get('points', '?')}")
 
-        # Look for player-related fields
-        for key in sorted(item.keys()):
-            if key in ("_id", "created", "styp", "data"):
-                continue
-            val = item[key]
-            if isinstance(val, (dict, list)):
-                print(f"  {key}: {json.dumps(val, ensure_ascii=False, default=str)[:300]}")
-            else:
-                print(f"  {key}: {val}")
+        print(f"--- [{created[:19]}] styp={styp} ID={item.get('_id')} ---")
+        print(f"  txt: {txt[:300]}")
 
-        # Deep dump data object
+        # Show data fields
         if data:
-            print(f"  --- full data keys: {sorted(data.keys())}")
+            print(f"  data keys: {sorted(data.keys())}")
             for dk in sorted(data.keys()):
                 dv = data[dk]
                 if isinstance(dv, (dict, list)):
-                    print(f"  data.{dk}: {json.dumps(dv, ensure_ascii=False, default=str)[:500]}")
+                    print(f"  data.{dk}: {json.dumps(dv, ensure_ascii=False, default=str)[:200]}")
                 else:
                     print(f"  data.{dk}: {dv}")
 
-        print()
-
-    # Also get current squad players to find draft picks' values
-    print("\n=== JUGADORES POSIBLEMENTE DEL DRAFT (en plantillas actuales) ===")
-    sb = get_sb()
-    draft_names = set()
-    for item in draft_events:
-        data = item.get("data", {})
-        players = data.get("players", [])
-        if isinstance(players, list):
-            for p in players:
-                if isinstance(p, dict):
-                    draft_names.add(p.get("name", ""))
-                elif isinstance(p, str):
-                    draft_names.add(p)
-
-    if draft_names:
-        print(f"Nombres de jugadores del draft encontrados: {draft_names}")
-        for name in sorted(draft_names):
-            if not name:
+        # Show any other non-standard fields
+        for key in sorted(item.keys()):
+            if key in ("_id", "created", "styp", "data", "txt", "t", "typ", "u"):
                 continue
-            sq = sb.table("SquadPlayers").select("*").ilike("PlayerName", f"%{name}%").execute().data or []
-            for s in sq:
-                print(f"  {s['PlayerName']} | IDUser: {s.get('IDUser')} | Value: {s.get('CurrentValue')} | BuyPrice: {s.get('BuyPrice')}")
-    else:
-        print("No se encontraron campos 'players' en los eventos. Ver dump arriba para identificar la estructura.")
+            val = item[key]
+            if isinstance(val, (dict, list)):
+                print(f"  {key}: {json.dumps(val, ensure_ascii=False, default=str)[:200]}")
+            else:
+                print(f"  {key}: {val}")
+
+        print()
 
 
 if __name__ == "__main__":
