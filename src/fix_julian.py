@@ -1,11 +1,22 @@
 """
 Investigar y corregir la transacción deshecha de Julián Álvarez.
 """
-from src.supabase_client import get_client
+import os
+import sys
+from supabase import create_client
+
+
+def get_sb():
+    url = os.environ.get("SUPABASE_URL")
+    key = os.environ.get("SUPABASE_KEY")
+    if not url or not key:
+        print("ERROR: SUPABASE_URL y SUPABASE_KEY requeridos")
+        sys.exit(1)
+    return create_client(url, key)
 
 
 def run():
-    sb = get_client()
+    sb = get_sb()
 
     # 1. Find Ivan Burkiewicz in LeagueUsers
     print("=== BUSCANDO USUARIOS ===")
@@ -21,7 +32,6 @@ def run():
     print("=== TRANSACCIONES DE JULIÁN ÁLVAREZ ===")
     tx = sb.table("PressRoom").select("*").ilike("FootballPlayer", "%Juli%lvarez%").execute().data or []
     if not tx:
-        # Try broader search
         tx = sb.table("PressRoom").select("*").ilike("FootballPlayer", "%Julian%").execute().data or []
     if not tx:
         tx = sb.table("PressRoom").select("*").ilike("FootballPlayer", "%Julián%").execute().data or []
